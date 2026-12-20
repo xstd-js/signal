@@ -1,5 +1,11 @@
 # @xstd/signal
 
+## 1.2.2 (2026-12-20)
+
+### Patch Changes
+
+- Fixed memory retention in unobserved signals: `signal.set()` now commits the new value immediately when the signal has no subscribers, instead of retaining the previous value until the next read. ([#3](https://github.com/xstd-js/signal/pull/3))
+
 ## 1.2.1 (2026-12-20)
 
 ### Patch Changes
