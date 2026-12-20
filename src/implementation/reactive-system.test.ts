@@ -35,6 +35,31 @@ describe('reactive-system', () => {
         a.set(2);
         expect(a()).toBe(2);
       });
+
+      it('should commit the new value immediately when the signal has no subscribers (no previous value retention)', () => {
+        const previousValue: object = { padding: new Array(1000).fill(0) };
+        const nextValue: object = { padding: new Array(1000).fill(1) };
+        const a = signal(previousValue);
+
+        a.set(nextValue);
+
+        // without subscribers, the commit must not be deferred to the next read,
+        // otherwise the previous value would be retained by the signal's node
+        expect((a[SIGNAL] as { currentValue: object }).currentValue).toBe(nextValue);
+        expect(a()).toBe(nextValue);
+      });
+
+      it('should expose the last set value to effects subscribed afterwards', () => {
+        const a = signal(1);
+        a.set(2);
+
+        let _a!: number;
+        effect(() => {
+          _a = a();
+        });
+
+        expect(_a).toBe(2);
+      });
     });
 
     describe('.asReadonly()', () => {

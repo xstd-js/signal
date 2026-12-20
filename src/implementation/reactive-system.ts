@@ -401,6 +401,10 @@ export function signal<GValue>(
           if (!batchDepth) {
             flush();
           }
+        } else {
+          // no subscribers: commit immediately, otherwise the previous value would be retained until the next read
+          node.currentValue = value;
+          node.flags = ReactiveFlags.Mutable;
         }
       }
     },
