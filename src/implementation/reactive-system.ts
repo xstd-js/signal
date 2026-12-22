@@ -266,6 +266,8 @@ function stopEffect(node: EffectNode): void {
 /**
  * Returns whether the node itself or one of the effects it owns (transitively) is currently running.
  *
+ * Owned effects are reached through child effect and effect scope links, and through computed links: disposing `node` unwatches the solely-observed computeds it reads, cascading into their own dependencies.
+ *
  * Upstream `unlink` removes the ownership links before notifying `unwatched`: rejecting a disposal from within the cascade would leave the running effect detached but still subscribed, unreachable for a subsequent disposal.
  * The rejection must therefore happen before any mutation, at the undo-function level.
  */
@@ -276,7 +278,17 @@ function hasRunningEffectNode(node: EffectNode | EffectScopeNode): boolean {
   let link: Link | undefined = node.depsTail;
   while (link !== undefined) {
     const dep: ReactiveNode = link.dep;
-    if ((isEffectNode(dep) || isEffectScopeNode(dep)) && hasRunningEffectNode(dep)) {
+    if (isEffectNode(dep) || isEffectScopeNode(dep)) {
+      if (hasRunningEffectNode(dep)) {
+        return true;
+      }
+    } else if (
+      isComputedNode(dep) &&
+      link.prevSub === undefined &&
+      link.nextSub === undefined &&
+      hasRunningEffectNode(dep)
+    ) {
+      // disposing `node` unwatches `dep` (sole subscriber): the disposal cascades into `dep`'s own dependencies
       return true;
     }
     link = link.prevDep;
@@ -573,7 +585,7 @@ export function effect(fn: RunEffect): UndoFunction {
   return (): void => {
     if (hasRunningEffectNode(node)) {
       throw new Error(
-        'An effect cannot be stopped from within its own function or from within one of its child effects.',
+        'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
       );
     }
     stopEffect(node);
@@ -607,7 +619,9 @@ export function effectScope(fn: RunEffectScope): UndoFunction {
 
   return (): void => {
     if (hasRunningEffectNode(node)) {
-      throw new Error('An effect scope cannot be stopped from within one of its child effects.');
+      throw new Error(
+        'An effect scope cannot be stopped from within the execution of an effect it transitively owns.',
+      );
     }
     stopEffectScopeNode(node);
   };

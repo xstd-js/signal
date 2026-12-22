@@ -133,7 +133,7 @@ describe('reactive-system', () => {
         expect(count).toBe(1);
 
         expect(() => a.set(2)).toThrow(
-          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+          'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
         );
         expect(count).toBe(2);
 
@@ -158,7 +158,7 @@ describe('reactive-system', () => {
         expect(count).toBe(1);
 
         expect(() => a.set(2)).toThrow(
-          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+          'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
         );
         expect(count).toBe(2);
       });
@@ -179,7 +179,7 @@ describe('reactive-system', () => {
         expect(count).toBe(1);
 
         expect(() => a.set(2)).toThrow(
-          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+          'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
         );
         expect(count).toBe(2);
 
@@ -204,7 +204,7 @@ describe('reactive-system', () => {
         expect(count).toBe(1);
 
         expect(() => a.set(2)).toThrow(
-          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+          'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
         );
         expect(count).toBe(2);
 
@@ -212,6 +212,71 @@ describe('reactive-system', () => {
         stopParentEffect();
         a.set(3);
         expect(count).toBe(2);
+      });
+
+      it('should throw when the sole observer of a computed is stopped from within an effect owned by that computed', () => {
+        const a = signal(1);
+        let stopWatcher!: UndoFunction;
+        let count: number = 0;
+        const c = computed(() => {
+          effect(() => {
+            count++;
+            a();
+            if (count === 2 || count === 3) {
+              stopWatcher();
+            }
+          });
+          return a() * 2;
+        });
+        stopWatcher = effect(() => {
+          c();
+        });
+        expect(count).toBe(1);
+
+        // the disposal of the sole observer would cascade into the computed's owned effect: rejected before any mutation
+        expect(() => a.set(2)).toThrow(
+          'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
+        );
+        expect(count).toBe(2);
+        expect(() => a.set(3)).toThrow(
+          'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
+        );
+        expect(count).toBe(3);
+
+        // retrying from outside the running effect works
+        stopWatcher();
+        a.set(4);
+        expect(count).toBe(3);
+      });
+
+      it('should not throw when the observed computed keeps another subscriber', () => {
+        const a = signal(1);
+        let stopFirstObserver!: UndoFunction;
+        let armed: boolean = false;
+        let stopAttempted: boolean = false;
+        const c = computed(() => {
+          effect(() => {
+            a();
+            if (armed && !stopAttempted) {
+              stopAttempted = true;
+              stopFirstObserver();
+            }
+          });
+          return a() * 2;
+        });
+        stopFirstObserver = effect(() => {
+          c();
+        });
+        effect(() => {
+          c();
+        });
+        armed = true;
+
+        a.set(2); // the owned effect re-runs and stops the first observer: allowed since the computed keeps a subscriber
+        expect(stopAttempted).toBe(true);
+
+        a.set(3); // the computed re-evaluations keep creating owned effects, none of them stops anything
+        expect(stopAttempted).toBe(true);
       });
 
       it('should not throw when the stop function is called from within the cleanup', () => {
@@ -258,11 +323,11 @@ describe('reactive-system', () => {
 
         // rejected before any ownership mutation: the scope and its child remain intact
         expect(() => a.set(2)).toThrow(
-          'An effect scope cannot be stopped from within one of its child effects.',
+          'An effect scope cannot be stopped from within the execution of an effect it transitively owns.',
         );
         expect(count).toBe(2);
         expect(() => a.set(3)).toThrow(
-          'An effect scope cannot be stopped from within one of its child effects.',
+          'An effect scope cannot be stopped from within the execution of an effect it transitively owns.',
         );
         expect(count).toBe(3);
 
