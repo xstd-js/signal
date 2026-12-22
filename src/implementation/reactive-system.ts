@@ -257,14 +257,31 @@ function runCleanup(node: EffectNode): void {
  * @alias effectOper
  */
 function stopEffect(node: EffectNode): void {
-  if (node.flags & ReactiveFlags.RecursedCheck) {
-    // set exactly while the effect's own function is running: stopping from within would leave a partially-detached effect, still subscribed to the signals read after the stop, which would never run again
-    throw new Error('An effect cannot be stopped from within its own function.');
-  }
   stopEffectScopeNode(node);
   if (node.cleanup) {
     runCleanup(node);
   }
+}
+
+/**
+ * Returns whether the node itself or one of the effects it owns (transitively) is currently running.
+ *
+ * Upstream `unlink` removes the ownership links before notifying `unwatched`: rejecting a disposal from within the cascade would leave the running effect detached but still subscribed, unreachable for a subsequent disposal.
+ * The rejection must therefore happen before any mutation, at the undo-function level.
+ */
+function hasRunningEffectNode(node: EffectNode | EffectScopeNode): boolean {
+  if (node.flags & ReactiveFlags.RecursedCheck) {
+    return true;
+  }
+  let link: Link | undefined = node.depsTail;
+  while (link !== undefined) {
+    const dep: ReactiveNode = link.dep;
+    if ((isEffectNode(dep) || isEffectScopeNode(dep)) && hasRunningEffectNode(dep)) {
+      return true;
+    }
+    link = link.prevDep;
+  }
+  return false;
 }
 
 /**
@@ -554,6 +571,11 @@ export function effect(fn: RunEffect): UndoFunction {
   }
 
   return (): void => {
+    if (hasRunningEffectNode(node)) {
+      throw new Error(
+        'An effect cannot be stopped from within its own function or from within one of its child effects.',
+      );
+    }
     stopEffect(node);
   };
 }
@@ -584,6 +606,9 @@ export function effectScope(fn: RunEffectScope): UndoFunction {
   }
 
   return (): void => {
+    if (hasRunningEffectNode(node)) {
+      throw new Error('An effect scope cannot be stopped from within one of its child effects.');
+    }
     stopEffectScopeNode(node);
   };
 }

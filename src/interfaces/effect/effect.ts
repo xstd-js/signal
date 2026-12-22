@@ -13,7 +13,7 @@ import type { UndoFunction } from '@xstd/undo-function';
  *
  * Stopping from within the _cleanup_ is supported: the pending re-run is aborted.
  *
- * Stopping from within `fn` itself throws: stop from the _cleanup_ or from outside instead.
+ * Stopping from within `fn` itself, or from within the execution of one of its child effects, throws: stop from the _cleanup_ or from outside instead. A rejected stop leaves everything intact and can be retried.
  */
 export interface Effect {
   (fn: RunEffect): UndoFunction;

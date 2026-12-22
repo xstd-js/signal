@@ -132,7 +132,9 @@ describe('reactive-system', () => {
         });
         expect(count).toBe(1);
 
-        expect(() => a.set(2)).toThrow('An effect cannot be stopped from within its own function.');
+        expect(() => a.set(2)).toThrow(
+          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+        );
         expect(count).toBe(2);
 
         // the effect remains functional: it re-runs on the next change
@@ -155,7 +157,9 @@ describe('reactive-system', () => {
         });
         expect(count).toBe(1);
 
-        expect(() => a.set(2)).toThrow('An effect cannot be stopped from within its own function.');
+        expect(() => a.set(2)).toThrow(
+          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+        );
         expect(count).toBe(2);
       });
 
@@ -174,11 +178,40 @@ describe('reactive-system', () => {
         });
         expect(count).toBe(1);
 
-        expect(() => a.set(2)).toThrow('An effect cannot be stopped from within its own function.');
+        expect(() => a.set(2)).toThrow(
+          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+        );
         expect(count).toBe(2);
 
         a.set(3);
         expect(count).toBe(3);
+      });
+
+      it('should throw when an effect is stopped from within a child effect re-run', () => {
+        const a = signal(1);
+        let stopParentEffect!: UndoFunction;
+        let count: number = 0;
+        stopParentEffect = effect(() => {
+          // no signal read: the parent never re-runs, only the child does
+          effect(() => {
+            count++;
+            a();
+            if (count > 1) {
+              stopParentEffect();
+            }
+          });
+        });
+        expect(count).toBe(1);
+
+        expect(() => a.set(2)).toThrow(
+          'An effect cannot be stopped from within its own function or from within one of its child effects.',
+        );
+        expect(count).toBe(2);
+
+        // retrying from outside the running child works
+        stopParentEffect();
+        a.set(3);
+        expect(count).toBe(2);
       });
 
       it('should not throw when the stop function is called from within the cleanup', () => {
@@ -204,6 +237,39 @@ describe('reactive-system', () => {
         a.set(3); // the effect is stopped: no re-run, no cleanup
         expect(events).toEqual(['cleanup']);
         expect(count).toBe(1);
+      });
+    });
+
+    describe('effectScope', () => {
+      it('should reject the stop of an effect scope from within a child effect run without mutating it', () => {
+        const a = signal(1);
+        let stopScope!: UndoFunction;
+        let count: number = 0;
+        stopScope = effectScope(() => {
+          effect(() => {
+            count++;
+            a();
+            if (count > 1) {
+              stopScope();
+            }
+          });
+        });
+        expect(count).toBe(1);
+
+        // rejected before any ownership mutation: the scope and its child remain intact
+        expect(() => a.set(2)).toThrow(
+          'An effect scope cannot be stopped from within one of its child effects.',
+        );
+        expect(count).toBe(2);
+        expect(() => a.set(3)).toThrow(
+          'An effect scope cannot be stopped from within one of its child effects.',
+        );
+        expect(count).toBe(3);
+
+        // retrying from outside the running child works
+        stopScope();
+        a.set(4);
+        expect(count).toBe(3);
       });
     });
 
