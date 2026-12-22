@@ -281,10 +281,10 @@ function hasRunningEffectNode(node: EffectNode | EffectScopeNode): boolean {
       while (link !== undefined) {
         const dep: ReactiveNode = link.dep;
         if (
+          !disposed.has(dep) &&
           (isEffectNode(dep) ||
             isEffectScopeNode(dep) ||
-            (isComputedNode(dep) && areAllSubscribersDisposed(dep, disposed))) &&
-          !disposed.has(dep)
+            (isComputedNode(dep) && areAllSubscribersDisposed(dep, disposed)))
         ) {
           disposed.add(dep);
           changed = true;
