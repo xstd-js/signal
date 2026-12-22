@@ -888,6 +888,94 @@ describe('reactive-system', () => {
         stopWatching();
         expect(events).toEqual(['watched', 'unwatched', 'watched', 'unwatched']);
       });
+
+      it('should detach fully when the undo function is called from within onWatched', () => {
+        const a = signal(1);
+        const events: string[] = [];
+        let stopWatching!: UndoFunction;
+        stopWatching = watched(a, () => {
+          events.push('watched');
+          stopWatching();
+          return (): void => {
+            events.push('unwatched');
+          };
+        });
+
+        const stop = effect(() => {
+          a();
+        });
+        // onWatched fired asynchronously while the effect observed the signal:
+        // the self-detach must run the cleanup returned by this onWatched invocation immediately
+        expect(events).toEqual(['watched', 'unwatched']);
+
+        stop();
+        // no "unobserved" hook was armed by the detached watcher
+        expect(events).toEqual(['watched', 'unwatched']);
+
+        const stop2 = effect(() => {
+          a();
+        });
+        // the detached watcher must not re-arm
+        expect(events).toEqual(['watched', 'unwatched']);
+
+        stop2();
+        stopWatching(); // idempotent
+        expect(events).toEqual(['watched', 'unwatched']);
+      });
+
+      it('should run the cleanup once and stay detached when the undo function is called from within the cleanup on the unobserved path', () => {
+        const a = signal(1);
+        const events: string[] = [];
+        let stopWatching!: UndoFunction;
+        stopWatching = watched(a, () => {
+          events.push('watched');
+          return (): void => {
+            events.push('unwatched');
+            stopWatching();
+          };
+        });
+
+        const stop = effect(() => {
+          a();
+        });
+        expect(events).toEqual(['watched']);
+
+        stop();
+        // the cleanup invokes the undo function: it must not run twice and the watcher must not re-arm
+        expect(events).toEqual(['watched', 'unwatched']);
+
+        const stop2 = effect(() => {
+          a();
+        });
+        expect(events).toEqual(['watched', 'unwatched']);
+
+        stop2();
+        stopWatching(); // idempotent
+        expect(events).toEqual(['watched', 'unwatched']);
+      });
+
+      it('should run the cleanup once when the undo function is called from within the cleanup on the external undo path', () => {
+        const a = signal(1);
+        const events: string[] = [];
+        effect(() => {
+          a();
+        });
+
+        const stopWatching = watched(a, () => {
+          events.push('watched');
+          return (): void => {
+            events.push('unwatched');
+            stopWatching();
+          };
+        });
+        expect(events).toEqual(['watched']);
+
+        stopWatching();
+        expect(events).toEqual(['watched', 'unwatched']);
+
+        stopWatching(); // idempotent
+        expect(events).toEqual(['watched', 'unwatched']);
+      });
     });
 
     describe('isObserved', () => {

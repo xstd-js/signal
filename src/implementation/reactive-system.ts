@@ -679,24 +679,40 @@ export function isObserved(signal: Signal<unknown>): boolean {
 
 /** Watches a signal and manages its lifecycle: see {@link Watched}. */
 export function watched(signal: Signal<unknown>, onWatched: OnWatched): UndoFunction {
+  let stopped: boolean = false;
   let unwatched: OnUnwatched | void | undefined;
   let stopOnBecomeObserved: UndoFunction | undefined;
   let stopOnBecomeUnobserved: UndoFunction | undefined;
+
+  const runUnwatchedCleanup = (): void => {
+    const cleanup: OnUnwatched | void | undefined = unwatched;
+    unwatched = undefined; // cleared before the invocation: a cleanup calling the undo function must not run twice
+    cleanup?.();
+  };
 
   const onObserved = (): void => {
     stopOnBecomeObserved?.();
     stopOnBecomeObserved = undefined;
     unwatched = onWatched();
-    stopOnBecomeUnobserved = onBecomeUnobserved(signal, (): void => {
-      stopOnBecomeUnobserved!();
-      stopOnBecomeUnobserved = undefined;
-      unwatched?.();
-      unwatched = undefined;
-      loop();
-    });
+    if (stopped) {
+      // onWatched detached this watcher synchronously: run its cleanup immediately instead of arming the "unobserved" hook
+      runUnwatchedCleanup();
+      return;
+    }
+    stopOnBecomeUnobserved = onBecomeUnobserved(signal, onUnobserved);
+  };
+
+  const onUnobserved = (): void => {
+    stopOnBecomeUnobserved!();
+    stopOnBecomeUnobserved = undefined;
+    runUnwatchedCleanup();
+    loop(); // no-op if the cleanup detached this watcher
   };
 
   const loop = (): void => {
+    if (stopped) {
+      return;
+    }
     if (isObserved(signal)) {
       onObserved();
     } else {
@@ -707,11 +723,11 @@ export function watched(signal: Signal<unknown>, onWatched: OnWatched): UndoFunc
   loop();
 
   return (): void => {
+    stopped = true;
     stopOnBecomeObserved?.();
     stopOnBecomeObserved = undefined;
     stopOnBecomeUnobserved?.();
     stopOnBecomeUnobserved = undefined;
-    unwatched?.();
-    unwatched = undefined;
+    runUnwatchedCleanup();
   };
 }
