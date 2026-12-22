@@ -336,6 +336,48 @@ describe('reactive-system', () => {
         a.set(4);
         expect(count).toBe(3);
       });
+
+      it('should reject the stop of an effect scope when a computed observed by two of its effects owns a running effect', () => {
+        const a = signal(1);
+        let stopScope!: UndoFunction;
+        let armed: boolean = false;
+        let stopAttempted: boolean = false;
+        const c = computed(() => {
+          effect(() => {
+            a();
+            if (armed && !stopAttempted) {
+              stopAttempted = true;
+              stopScope();
+            }
+          });
+          return a() * 2;
+        });
+        let unobservedCount: number = 0;
+        onBecomeUnobserved(a, () => {
+          unobservedCount++;
+        });
+        stopScope = effectScope(() => {
+          effect(() => {
+            c();
+          });
+          effect(() => {
+            c();
+          });
+        });
+        armed = true;
+
+        // both observers are owned by the scope: the computed loses its last subscriber during the cascade, not before it
+        expect(() => a.set(2)).toThrow(
+          'An effect scope cannot be stopped from within the execution of an effect it transitively owns.',
+        );
+        expect(stopAttempted).toBe(true);
+        expect(unobservedCount).toBe(0); // nothing was mutated by the rejected stop
+
+        // retrying from outside the running effect works: the whole scope is disposed, cascading through the computed
+        stopScope();
+        expect(unobservedCount).toBe(1);
+        a.set(3); // nothing observes `a` anymore
+      });
     });
 
     test.skip('debug', () => {

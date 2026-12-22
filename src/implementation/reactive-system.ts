@@ -266,34 +266,56 @@ function stopEffect(node: EffectNode): void {
 /**
  * Returns whether the node itself or one of the effects it owns (transitively) is currently running.
  *
- * Owned effects are reached through child effect and effect scope links, and through computed links: disposing `node` unwatches the solely-observed computeds it reads, cascading into their own dependencies.
+ * The planned disposal covers the owned effects and scopes (through ownership links) and, cascading, the computeds whose subscribers are all disposed by the same stop: upstream `unlink` unwatches a computed once its last subscriber link is removed, disposing its own dependencies in turn.
  *
  * Upstream `unlink` removes the ownership links before notifying `unwatched`: rejecting a disposal from within the cascade would leave the running effect detached but still subscribed, unreachable for a subsequent disposal.
  * The rejection must therefore happen before any mutation, at the undo-function level.
  */
 function hasRunningEffectNode(node: EffectNode | EffectScopeNode): boolean {
-  if (node.flags & ReactiveFlags.RecursedCheck) {
-    return true;
-  }
-  let link: Link | undefined = node.depsTail;
-  while (link !== undefined) {
-    const dep: ReactiveNode = link.dep;
-    if (isEffectNode(dep) || isEffectScopeNode(dep)) {
-      if (hasRunningEffectNode(dep)) {
-        return true;
+  const disposed: Set<ReactiveNode> = new Set([node]);
+  let changed: boolean = true;
+  while (changed) {
+    changed = false;
+    for (const current of disposed) {
+      let link: Link | undefined = current.depsTail;
+      while (link !== undefined) {
+        const dep: ReactiveNode = link.dep;
+        if (
+          (isEffectNode(dep) ||
+            isEffectScopeNode(dep) ||
+            (isComputedNode(dep) && areAllSubscribersDisposed(dep, disposed))) &&
+          !disposed.has(dep)
+        ) {
+          disposed.add(dep);
+          changed = true;
+        }
+        link = link.prevDep;
       }
-    } else if (
-      isComputedNode(dep) &&
-      link.prevSub === undefined &&
-      link.nextSub === undefined &&
-      hasRunningEffectNode(dep)
-    ) {
-      // disposing `node` unwatches `dep` (sole subscriber): the disposal cascades into `dep`'s own dependencies
+    }
+  }
+  for (const current of disposed) {
+    if (current.flags & ReactiveFlags.RecursedCheck) {
       return true;
     }
-    link = link.prevDep;
   }
   return false;
+}
+
+/**
+ * Returns whether every subscriber of the computed is part of the planned disposal, in which case the computed loses its last subscriber link during the cascade.
+ */
+function areAllSubscribersDisposed(
+  dep: ComputedNode<unknown>,
+  disposed: Set<ReactiveNode>,
+): boolean {
+  let subLink: Link | undefined = dep.subs;
+  while (subLink !== undefined) {
+    if (!disposed.has(subLink.sub)) {
+      return false;
+    }
+    subLink = subLink.nextSub;
+  }
+  return true;
 }
 
 /**
