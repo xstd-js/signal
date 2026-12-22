@@ -10,6 +10,8 @@ import type { OnWatched } from './on-watched.ts';
  * Automatically re-arms across observe/unobserve cycles, including when `onWatched` returns no cleanup.
  *
  * The returned function detaches the watcher and runs the pending cleanup, if any.
+ *
+ * Calling the returned function from within `onWatched` or from the returned _cleanup_ is supported: the _cleanup_ runs exactly once and the watcher is detached without re-arming.
  */
 export interface Watched {
   (signal: Signal<unknown>, onWatched: OnWatched): UndoFunction;

@@ -264,6 +264,61 @@ function stopEffect(node: EffectNode): void {
 }
 
 /**
+ * Returns whether the node itself or one of the effects it owns (transitively) is currently running.
+ *
+ * The planned disposal covers the owned effects and scopes (through ownership links) and, cascading, the computeds whose subscribers are all disposed by the same stop: upstream `unlink` unwatches a computed once its last subscriber link is removed, disposing its own dependencies in turn.
+ *
+ * Upstream `unlink` removes the ownership links before notifying `unwatched`: rejecting a disposal from within the cascade would leave the running effect detached but still subscribed, unreachable for a subsequent disposal.
+ * The rejection must therefore happen before any mutation, at the undo-function level.
+ */
+function hasRunningEffectNode(node: EffectNode | EffectScopeNode): boolean {
+  const disposed: Set<ReactiveNode> = new Set([node]);
+  let changed: boolean = true;
+  while (changed) {
+    changed = false;
+    for (const current of disposed) {
+      let link: Link | undefined = current.depsTail;
+      while (link !== undefined) {
+        const dep: ReactiveNode = link.dep;
+        if (
+          !disposed.has(dep) &&
+          (isEffectNode(dep) ||
+            isEffectScopeNode(dep) ||
+            (isComputedNode(dep) && areAllSubscribersDisposed(dep, disposed)))
+        ) {
+          disposed.add(dep);
+          changed = true;
+        }
+        link = link.prevDep;
+      }
+    }
+  }
+  for (const current of disposed) {
+    if (current.flags & ReactiveFlags.RecursedCheck) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns whether every subscriber of the computed is part of the planned disposal, in which case the computed loses its last subscriber link during the cascade.
+ */
+function areAllSubscribersDisposed(
+  dep: ComputedNode<unknown>,
+  disposed: Set<ReactiveNode>,
+): boolean {
+  let subLink: Link | undefined = dep.subs;
+  while (subLink !== undefined) {
+    if (!disposed.has(subLink.sub)) {
+      return false;
+    }
+    subLink = subLink.nextSub;
+  }
+  return true;
+}
+
+/**
  * @alias effectScopeOper
  */
 function stopEffectScopeNode(node: EffectScopeNode): void {
@@ -550,6 +605,11 @@ export function effect(fn: RunEffect): UndoFunction {
   }
 
   return (): void => {
+    if (hasRunningEffectNode(node)) {
+      throw new Error(
+        'An effect cannot be stopped from within its own function or from within the execution of an effect it transitively owns.',
+      );
+    }
     stopEffect(node);
   };
 }
@@ -580,6 +640,11 @@ export function effectScope(fn: RunEffectScope): UndoFunction {
   }
 
   return (): void => {
+    if (hasRunningEffectNode(node)) {
+      throw new Error(
+        'An effect scope cannot be stopped from within the execution of an effect it transitively owns.',
+      );
+    }
     stopEffectScopeNode(node);
   };
 }
@@ -679,24 +744,40 @@ export function isObserved(signal: Signal<unknown>): boolean {
 
 /** Watches a signal and manages its lifecycle: see {@link Watched}. */
 export function watched(signal: Signal<unknown>, onWatched: OnWatched): UndoFunction {
+  let stopped: boolean = false;
   let unwatched: OnUnwatched | void | undefined;
   let stopOnBecomeObserved: UndoFunction | undefined;
   let stopOnBecomeUnobserved: UndoFunction | undefined;
+
+  const runUnwatchedCleanup = (): void => {
+    const cleanup: OnUnwatched | void | undefined = unwatched;
+    unwatched = undefined; // cleared before the invocation: a cleanup calling the undo function must not run twice
+    cleanup?.();
+  };
 
   const onObserved = (): void => {
     stopOnBecomeObserved?.();
     stopOnBecomeObserved = undefined;
     unwatched = onWatched();
-    stopOnBecomeUnobserved = onBecomeUnobserved(signal, (): void => {
-      stopOnBecomeUnobserved!();
-      stopOnBecomeUnobserved = undefined;
-      unwatched?.();
-      unwatched = undefined;
-      loop();
-    });
+    if (stopped) {
+      // onWatched detached this watcher synchronously: run its cleanup immediately instead of arming the "unobserved" hook
+      runUnwatchedCleanup();
+      return;
+    }
+    stopOnBecomeUnobserved = onBecomeUnobserved(signal, onUnobserved);
+  };
+
+  const onUnobserved = (): void => {
+    stopOnBecomeUnobserved!();
+    stopOnBecomeUnobserved = undefined;
+    runUnwatchedCleanup();
+    loop(); // no-op if the cleanup detached this watcher
   };
 
   const loop = (): void => {
+    if (stopped) {
+      return;
+    }
     if (isObserved(signal)) {
       onObserved();
     } else {
@@ -707,11 +788,11 @@ export function watched(signal: Signal<unknown>, onWatched: OnWatched): UndoFunc
   loop();
 
   return (): void => {
+    stopped = true;
     stopOnBecomeObserved?.();
     stopOnBecomeObserved = undefined;
     stopOnBecomeUnobserved?.();
     stopOnBecomeUnobserved = undefined;
-    unwatched?.();
-    unwatched = undefined;
+    runUnwatchedCleanup();
   };
 }
