@@ -116,6 +116,95 @@ describe('reactive-system', () => {
         expect(_a).toBe(4);
         expect(cleanUpCount).toBe(3);
       });
+
+      it('should throw when the stop function is called from within its own function', () => {
+        const a = signal(1);
+        let stopEffect!: UndoFunction;
+        let count: number = 0;
+        let stopAttempted: boolean = false;
+        stopEffect = effect(() => {
+          count++;
+          a();
+          if (count > 1 && !stopAttempted) {
+            stopAttempted = true;
+            stopEffect();
+          }
+        });
+        expect(count).toBe(1);
+
+        expect(() => a.set(2)).toThrow('An effect cannot be stopped from within its own function.');
+        expect(count).toBe(2);
+
+        // the effect remains functional: it re-runs on the next change
+        a.set(3);
+        expect(count).toBe(3);
+      });
+
+      it('should throw when the stop function is called from within its own function even when untracked', () => {
+        const a = signal(1);
+        let stopEffect!: UndoFunction;
+        let count: number = 0;
+        stopEffect = effect(() => {
+          count++;
+          a();
+          if (count > 1) {
+            untracked(() => {
+              stopEffect();
+            });
+          }
+        });
+        expect(count).toBe(1);
+
+        expect(() => a.set(2)).toThrow('An effect cannot be stopped from within its own function.');
+        expect(count).toBe(2);
+      });
+
+      it('should throw when an effect is stopped from within a child effect created during its own run', () => {
+        const a = signal(1);
+        let stopParentEffect!: UndoFunction;
+        let count: number = 0;
+        stopParentEffect = effect(() => {
+          count++;
+          a();
+          effect(() => {
+            if (count === 2) {
+              stopParentEffect();
+            }
+          });
+        });
+        expect(count).toBe(1);
+
+        expect(() => a.set(2)).toThrow('An effect cannot be stopped from within its own function.');
+        expect(count).toBe(2);
+
+        a.set(3);
+        expect(count).toBe(3);
+      });
+
+      it('should not throw when the stop function is called from within the cleanup', () => {
+        const a = signal(1);
+        let stopEffect!: UndoFunction;
+        const events: string[] = [];
+        let count: number = 0;
+        stopEffect = effect(() => {
+          count++;
+          a();
+          return (): void => {
+            events.push('cleanup');
+            stopEffect(); // supported: aborts the pending re-run
+          };
+        });
+        expect(count).toBe(1);
+        expect(events).toEqual([]);
+
+        a.set(2); // the cleanup runs first and stops the effect before the re-run
+        expect(events).toEqual(['cleanup']);
+        expect(count).toBe(1);
+
+        a.set(3); // the effect is stopped: no re-run, no cleanup
+        expect(events).toEqual(['cleanup']);
+        expect(count).toBe(1);
+      });
     });
 
     test.skip('debug', () => {

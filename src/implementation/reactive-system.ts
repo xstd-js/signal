@@ -257,6 +257,10 @@ function runCleanup(node: EffectNode): void {
  * @alias effectOper
  */
 function stopEffect(node: EffectNode): void {
+  if (node.flags & ReactiveFlags.RecursedCheck) {
+    // set exactly while the effect's own function is running: stopping from within would leave a partially-detached effect, still subscribed to the signals read after the stop, which would never run again
+    throw new Error('An effect cannot be stopped from within its own function.');
+  }
   stopEffectScopeNode(node);
   if (node.cleanup) {
     runCleanup(node);
